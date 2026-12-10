@@ -77,5 +77,5 @@ assert_cmd = "2"
 predicates = "3"
 tempfile = "3"
 serde_json.workspace = true
-postgresql_embedded = "0.20"
+postgresql_embedded = "0.22"
 tokio = { workspace = true }
