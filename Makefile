@@ -56,13 +56,25 @@ ZIZMOR_VERSION := 1.29
 define INSTALL_AND_RECLAIM
 cargo install --path . --locked --force; ok=$$?; \
 	 echo "Reclaiming disk: removing debug + stale build artifacts..."; \
-	 if cargo clean; then \
+	 $(LINKED_TARGET); \
+	 if cargo clean $(LINKED_TARGET_ARG); then \
+	   $(RESTORE_LINKED_TARGET); \
 	   echo "target/ cleaned; next build recompiles against the current lockfile."; \
 	 else \
 	   echo "WARNING: cargo clean failed — target/ is still on disk."; \
 	   if [ $$ok -eq 0 ]; then ok=1; fi; \
 	 fi
 endef
+
+# target/ may be a symlink to a separate build volume. Plain `cargo clean` deletes
+# the link, leaving the folder it names full and sending the next build back to
+# the main disk, so the clean names that folder instead. Cargo then removes the
+# folder itself, and a build through a dangling link fails with "Not a
+# directory", so it is put back empty. A linked folder cargo never built into has
+# no CACHEDIR.TAG — nothing to clean, and cargo refuses it.
+LINKED_TARGET = d=$$(readlink target 2>/dev/null)
+LINKED_TARGET_ARG = $${d:+--target-dir "$$d"}
+RESTORE_LINKED_TARGET = { [ -z "$$d" ] || mkdir -p "$$d"; }
 
 ## Show this help.
 help:
@@ -99,7 +111,9 @@ install:
 
 ## Remove the target/ build directory to reclaim disk space.
 clean:
-	@cargo clean
+	@$(LINKED_TARGET); \
+	 if [ -n "$$d" ] && [ ! -f "$$d/CACHEDIR.TAG" ]; then exit 0; fi; \
+	 cargo clean $(LINKED_TARGET_ARG) && $(RESTORE_LINKED_TARGET)
 
 ## Prune stale build artifacts (other toolchains + files untouched for 14 days),
 ## keeping the current working set so the next build stays warm. Needs cargo-sweep.
