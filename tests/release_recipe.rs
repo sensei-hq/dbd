@@ -396,3 +396,82 @@ fn a_dry_run_install_does_not_touch_the_build_dir() {
         "`make -n install` deleted target/ — a dry run executed a real command"
     );
 }
+
+// ── A target/ that is a symlink to a build volume ───────────────────────────
+
+/// Run this repository's `make clean` in a throwaway crate whose `target/` is a
+/// symlink to a separate folder, as when build output lives on its own volume.
+fn clean_through_a_linked_target() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let makefile = Path::new(env!("CARGO_MANIFEST_DIR")).join("Makefile");
+    let base = tempfile::tempdir().unwrap();
+    let ws = base.path().join("ws");
+    let vol = base.path().join("vol");
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(ws.join("src/lib.rs"), "").unwrap();
+    fs::create_dir_all(&vol).unwrap();
+    fs::write(
+        vol.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    fs::write(vol.join("probe"), "a build artifact").unwrap();
+    std::os::unix::fs::symlink(&vol, ws.join("target")).unwrap();
+
+    let out = Command::new("make")
+        .args(["-f", makefile.to_str().unwrap(), "clean"])
+        .current_dir(&ws)
+        .output()
+        .expect("make must be on PATH");
+    assert!(
+        out.status.success(),
+        "`make clean` failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (base, ws, vol)
+}
+
+/// `make clean` must clean the folder a `target/` symlink names, not the link.
+///
+/// Plain `cargo clean` deletes the symlink and leaves the folder it points to
+/// untouched, so the disk is not reclaimed and the next build recreates a real
+/// `target/` on the main disk.
+#[test]
+fn clean_reclaims_the_folder_a_linked_target_names() {
+    let (_base, ws, vol) = clean_through_a_linked_target();
+
+    assert!(
+        fs::symlink_metadata(ws.join("target")).is_ok_and(|m| m.file_type().is_symlink()),
+        "`make clean` deleted the target/ symlink"
+    );
+    assert!(
+        !vol.join("probe").exists(),
+        "`make clean` left the linked folder's artifacts"
+    );
+}
+
+/// Cleaning the linked folder removes the folder itself, and a build through a
+/// dangling `target/` link fails with "Not a directory" — so it is put back.
+#[test]
+fn clean_leaves_a_linked_target_buildable() {
+    let (_base, _ws, vol) = clean_through_a_linked_target();
+
+    assert!(
+        vol.is_dir(),
+        "`make clean` left target/ pointing at a folder that no longer exists"
+    );
+}
+
+/// `make install` reclaims through the same link-aware clean.
+#[test]
+fn install_reclaims_the_folder_a_linked_target_names() {
+    let recipe = install_recipe();
+    assert!(
+        recipe.contains("readlink target"),
+        "`make install` reclaims with a plain `cargo clean`, which deletes a target/ symlink:\n{recipe}"
+    );
+}
