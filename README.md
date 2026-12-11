@@ -1,3 +1,10 @@
+---
+organization: Sensei HQ
+workspace: dbd
+role: tool
+stack: [rust]
+---
+
 # dbd — Database Designer
 
 A standalone CLI and embeddable library for managing database schemas as code.
